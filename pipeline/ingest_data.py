@@ -1,11 +1,8 @@
+from logging import root
 import pandas as pd
 from sqlalchemy import create_engine, false, true
 from tqdm.auto import tqdm
-
-def connect_to_data_source():
-    engine = create_engine("postgresql://root:root@localhost:5432/ny_taxi")
-    return engine
-
+import click
 
 dtype = {
     "VendorID": "Int64",
@@ -27,26 +24,51 @@ dtype = {
     "airport_fee": "float64",
     "cbd_congestion_fee": "float64"
 }
-
 parse_dates = [
-    "tpep_pickup_datetime",
-    "tpep_dropoff_datetime"
-]
+     "tpep_pickup_datetime",
+     "tpep_dropoff_datetime"
+    ]
+def connect_to_data_source(pg_user, pg_password, pg_host, pg_port):
+    engine = create_engine(f"postgresql://{pg_user}:{pg_password}@{pg_host}:{pg_port}/ny_taxi")
+    return engine
 
-df_itr = pd.read_csv(
-    'yellow_tripdata_2021-01.csv',
-    dtype = dtype,  # type: ignore
-    parse_dates=parse_dates,
-    iterator=True,
-    chunksize=100000
-)
+@click.command()
+@click.option('--data-source', default='yellow_tripdata_2021-01.csv', help='Path to CSV file')
+@click.option('--pg-user', default='root', help='PostgreSQL user')
+@click.option('--pg-pass', default='root', help='PostgreSQL password')
+@click.option('--pg-host', default='localhost', help='PostgreSQL host')
+@click.option('--pg-port', default=5432, type=int, help='PostgreSQL port')
+@click.option('--target-table', default='yellow_taxi_data', help='Target table name')
+@click.option('--chunk-size', default=100000, type=int, help='Chunk size for reading CSV')
 
-firstrecord = True
-for df in tqdm(df_itr):
-    if firstrecord:
-        df.head(n=0).to_sql(name="yellow_taxi_data", con=connect_to_data_source(), if_exists="replace")
-        print("Created table in database.")
-        firstrecord = False
+def run(data_source, pg_user, pg_pass, pg_host, pg_port, target_table, chunk_size):
     
-    df.to_sql(name="yellow_taxi_data", con=connect_to_data_source(), if_exists="append")
-    print("Completed loading CSV data to database.")
+    engine = connect_to_data_source(pg_user, pg_pass, pg_host, pg_port)
+    
+    click.echo(f"Reading CSV file: {data_source}")
+    df_itr = pd.read_csv(
+        data_source,
+        dtype=dtype,  # type: ignore
+        parse_dates=parse_dates,
+        iterator=True,
+        chunksize=chunk_size
+    )
+
+    firstrecord = True
+    for df in tqdm(df_itr):
+        if firstrecord:
+            df.head(n=0).to_sql(
+                name=target_table, 
+                con=engine, 
+                if_exists="replace")
+            click.echo(f"Created table '{target_table}' in database.")
+            firstrecord = False
+
+        df.to_sql(name=target_table,
+                con=engine,
+                if_exists="append")
+    
+    click.echo("Completed loading CSV data to database.")
+
+if __name__ == "__main__":
+    run()
